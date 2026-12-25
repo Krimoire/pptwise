@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "pptwise",
+    "description": "用一句话生成原生、可编辑的 PowerPoint 演示文稿。在对话里提出做一份 PPT：插件会加入 pptwise 技能，以及大纲、主题墙、一次构建、对话内预览和图库配图搜索工具。引擎在本机运行，把 .pptx 写进工作区。"
+  }
+}

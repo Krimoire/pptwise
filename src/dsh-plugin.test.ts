@@ -299,19 +299,22 @@ describe("dsh plugin bundle manifest", () => {
     expect(pkg.keywords).toEqual(expect.arrayContaining(["dsh", "dsh-plugin"]))
   })
 
-  it("gives DSH's plugin page the product name and the brand icon", () => {
-    // DSH 0.1.7+ titles a plugin card from `locale/<lang>.json` `meta.title`
-    // and draws `package.json.icon`; without them the card read
-    // `@liustack/pptwise` beside the default artwork. The description is left
-    // to package.json, which the DSH market already reads.
+  it("gives DSH's plugin page the product name, localized descriptions and the brand icon", () => {
+    // DSH 0.3 reads `meta.title` and `meta.description` from each
+    // `locale/<lang>.json` and draws `package.json.icon` / the `./icon` export.
     const pkg = readJson("package.json") as {
       icon?: string
       exports?: Record<string, unknown>
       files?: string[]
     }
-    const locale = readJson("locale/en.json") as { meta?: Record<string, unknown> }
-    expect(locale.meta).toEqual({ title: "pptwise" })
+    const en = readJson("locale/en.json") as { meta?: { title?: string; description?: string } }
+    const zh = readJson("locale/zh.json") as { meta?: { title?: string; description?: string } }
+    expect(en.meta?.title).toBe("pptwise")
+    expect(zh.meta?.title).toBe("pptwise")
+    expect(en.meta?.description).toMatch(/PowerPoint/)
+    expect(zh.meta?.description).toMatch(/PowerPoint/)
     expect(pkg.exports?.["./locale/*.json"]).toBe("./locale/*.json")
+    expect(pkg.exports?.["./icon"]).toBe("./dsh/icon.png")
     expect(pkg.exports?.["./package.json"]).toBe("./package.json")
     expect(pkg.files).toContain("locale")
 
@@ -326,6 +329,26 @@ describe("dsh plugin bundle manifest", () => {
     expect(bytes.subarray(0, 8).toString("hex")).toBe("89504e470d0a1a0a")
     const shipped = icon!.slice(2).split("/")[0]!
     expect(pkg.files).toContain(shipped)
+  })
+
+  it("declares the DSH 0.3 line and the client manifest DSH needs", () => {
+    const pkg = readJson("package.json") as {
+      engines?: { node?: string; dsh?: string }
+      exports?: Record<string, unknown>
+      dsh?: {
+        bundle?: { patch?: string }
+        client?: { platform?: string; immediately?: boolean; inject?: string[] }
+      }
+    }
+    expect(pkg.engines?.node).toBe(">=22.19")
+    expect(pkg.engines?.dsh).toBe("^0.3.0-rc.4")
+    expect(pkg.dsh?.bundle?.patch).toBe("./cordis.patch.yml")
+    expect(pkg.dsh?.client).toEqual({
+      inject: ["@deepseek-ai/dsh-client-ui-tool"],
+      platform: "web",
+      immediately: true,
+    })
+    expect(pkg.exports?.["./client"]).toBe("./dsh/client.js")
   })
 
   it("cordis.patch.yml mounts the plugin under the scoped package name (card shows 'pptwise')", () => {

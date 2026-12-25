@@ -16,6 +16,10 @@ stock-photo search needs the user's own Pexels key. The only prerequisite is
 Node 22.19+ (or Bun). DeepSeek Harness Desktop needs none: the plugin runs on
 the runtime Desktop ships.
 
+This release targets DeepSeek Harness 0.3. The package declares
+`engines.dsh: "^0.3.0-rc.4"`, so a DSH 0.2 profile refuses to load it. Upgrade
+DSH first if needed.
+
 ## Step 1: Install the plugin
 
 Ask the user which DeepSeek Harness they run, because each keeps its plugins

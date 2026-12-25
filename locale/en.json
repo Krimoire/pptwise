@@ -1,5 +1,6 @@
 {
   "meta": {
-    "title": "pptwise"
+    "title": "pptwise",
+    "description": "Generate a native, editable PowerPoint presentation from a prompt. Ask for a deck in chat: this plugin adds the pptwise skill and tools for the outline, theme wall, one-pass build, in-conversation preview and stock-photo search. The engine runs locally and writes the .pptx to the workspace."
   }
 }
