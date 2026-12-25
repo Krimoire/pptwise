@@ -75,7 +75,6 @@ interface TailSession {
   conversation?: unknown
   snapshot?: unknown
   sidebar?: boolean
-  primitives?: Record<string, unknown> | null
   /** The session on screen, `s1` by default. */
   mounted?: Store<string | undefined>
   /** Each session's chat target and open turn, for the theme wall opener. */
@@ -112,12 +111,14 @@ beforeAll(async () => {
     const exportsObj = mod.factory((id: string) => {
       if (id === "react") return React
       if (id === "react-dom" && options.reactDom !== false) return ReactDOM
-      if (id === "@deepseek-ai/dsh-client-ui-primitives") return {}
       throw new Error("unexpected require: " + id)
     }) as { apply: (ctx: unknown) => void; inject: string[] }
 
     const seats = new Map<string, Card>()
     exportsObj.apply({
+      effect: (fn: () => unknown) => {
+        fn()
+      },
       slots: {
         inject(_name: string, run: () => Generator<unknown>) {
           for (const _ of run()) {
@@ -147,9 +148,6 @@ beforeAll(async () => {
     const exportsObj = mod.factory((id: string) => {
       if (id === "react") return React
       if (id === "react-dom") return ReactDOM
-      // DSH's primitives: the given stand-ins, an empty module by default,
-      // and a module table without them when `primitives` is null.
-      if (id === "@deepseek-ai/dsh-client-ui-primitives" && session.primitives !== null) return session.primitives ?? {}
       throw new Error("unexpected require: " + id)
     }) as { apply: (ctx: unknown) => void; __testing: TailKit["testing"] & { artifactDefinition: TailKit["definition"] } }
     const registeredDefinitions: unknown[] = []
@@ -209,6 +207,10 @@ beforeAll(async () => {
       sessions: { binding: (id: string) => (id === "s1" ? binding : session.live?.[id] ? { id, ctx: binding.ctx } : undefined) },
     }
     exportsObj.apply({
+      effect: (fn: () => unknown) => {
+        const off = fn()
+        if (typeof off === "function") cleanups.push(off as () => void)
+      },
       slots: scope.slots,
       inject(names: string[], cb: (scope: unknown) => void) {
         // A shell without the right sidebar never applies the halves that need it.
@@ -396,7 +398,7 @@ describe("dsh preview card — the thumbnail strip", () => {
     // the strip, which reads as a broken slide rather than as the end of a
     // teaser.
     expect(thumbnails(container)).toHaveLength(2)
-    expect(container.querySelectorAll("svg")).toHaveLength(2)
+    expect(container.querySelectorAll(".pw-thumb svg")).toHaveLength(2)
     // The deck's real length is what the header reports, not the strip's.
     expect(screen.getByText("3 pages")).toBeInTheDocument()
     // And nothing on screen calls a page too big to show: the viewer has
@@ -518,13 +520,13 @@ describe("dsh preview card — the viewer", () => {
     expect(await screen.findByText("gone")).toBeInTheDocument()
     expect(viewer(container)).toBeNull()
     // The strip survives: it is the deck, and it is already in the browser.
-    expect(container.querySelectorAll("svg")).toHaveLength(9)
+    expect(container.querySelectorAll(".pw-thumb svg")).toHaveLength(9)
     // ...and no way back in is left lying around: no Open button, and the
     // thumbnails give up their button role rather than sit there looking
     // clickable.
     expect(screen.queryByText("Preview")).toBeNull()
     expect(thumbnails(container)).toHaveLength(0)
-    fireEvent.click(container.querySelectorAll("svg")[0]!)
+    fireEvent.click(container.querySelectorAll(".pw-thumb svg")[0]!)
     expect(viewer(container)).toBeNull()
   })
 
@@ -772,7 +774,7 @@ describe("dsh preview card — the viewer", () => {
     expect(thumbnails(container)).toHaveLength(0)
     expect(viewer(container)).toBeNull()
     // The deck is still on screen: drawing the strip needs no id.
-    expect(container.querySelectorAll("svg")).toHaveLength(1)
+    expect(container.querySelectorAll(".pw-thumb svg")).toHaveLength(1)
   })
 })
 
@@ -950,7 +952,7 @@ describe("dsh preview card — fetching by id (Code Mode)", () => {
     expect(fetchMock).toHaveBeenCalledWith("/pptwise/preview/A")
     // The slides mount in an effect after the fetched bundle commits, so the
     // title can be on screen a tick before they are.
-    await waitFor(() => expect(container.querySelectorAll("svg")).toHaveLength(2))
+    await waitFor(() => expect(container.querySelectorAll(".pw-thumb svg")).toHaveLength(2))
   })
 
   it("re-fetches and stops showing the old deck when the same instance moves to another preview", async () => {
@@ -1301,7 +1303,7 @@ describe("dsh preview card — a preview whose bookkeeping is damaged", () => {
     fireEvent.click(await screen.findByText("Preview"))
 
     expect(await screen.findByText("damaged")).toBeInTheDocument()
-    expect(container.querySelectorAll("svg")).toHaveLength(3)
+    expect(container.querySelectorAll(".pw-thumb svg")).toHaveLength(3)
     expect(screen.queryByText(/no longer on disk/)).toBeNull()
   })
 
@@ -1362,7 +1364,7 @@ describe("dsh preview card — a route that refuses", () => {
     expect(screen.getByText(/refused this request/)).toBeInTheDocument()
     expect(viewer(container)).toBeNull()
     // The deck stays on screen; the promise that clicking leads anywhere does not.
-    expect(container.querySelectorAll("svg")).toHaveLength(2)
+    expect(container.querySelectorAll(".pw-thumb svg")).toHaveLength(2)
     expect(screen.queryByText("Preview")).toBeNull()
     expect(screen.queryByText("Retry")).toBeNull()
   })
@@ -2874,24 +2876,10 @@ describe("dsh cards — DSH's own look", () => {
   function hashed(n: number, hash: string, type = "content") {
     return { ...page(n, type), slideId: "s" + n, hash }
   }
-  /** Stand-ins for DSH's primitives that say who drew them. */
-  const primitives = {
-    Button: ({ variant, size, icon: _icon, children, ...rest }: { variant: string; size: string; icon?: unknown; children?: React.ReactNode }) => (
-      <button type="button" data-dsh="Button" data-variant={variant} data-size={size} {...rest}>
-        {children}
-      </button>
-    ),
-    Tag: ({ tone, children }: { tone: string; children?: React.ReactNode }) => (
-      <span data-dsh="Tag" data-tone={tone}>
-        {children}
-      </span>
-    ),
-    FileTypeIcon: ({ kind }: { kind: string }) => <span data-dsh="FileTypeIcon" data-kind={kind} />,
-  }
   const entry: TailEntry = { callId: "c", tool: "pptwise_build", kind: "deck", id: "new-0001", target: "weekly", version: 2, priorId: "old-0001" }
 
-  it("draws its buttons, tags and file icon with DSH's own components", async () => {
-    const kit = makeTail({ primitives })
+  it("draws its own buttons, tags and icons on DSH's design tokens", async () => {
+    const kit = makeTail()
     const now = bundleOf([hashed(1, "a", "cover"), hashed(2, "B2"), hashed(3, "c")], "weekly")
     const before = bundleOf([hashed(1, "a", "cover"), hashed(2, "b"), hashed(3, "c")], "weekly")
     fetchMock.mockImplementation(async (url: string) => routeAnswer({ status: 200, json: url.includes("old-0001") ? before : now }))
@@ -2900,17 +2888,18 @@ describe("dsh cards — DSH's own look", () => {
 
     for (const label of ["Preview", "Download .pptx", "Compare with last version"]) {
       const button = screen.getByText(label).closest("button")!
-      expect(button, label).toHaveAttribute("data-dsh", "Button")
-      expect(button, label).toHaveAttribute("data-size", "sm")
+      expect(button, label).toHaveClass("pw-btn")
+      expect(button, label).toHaveAttribute("data-variant")
     }
-    expect(container.querySelector('[data-dsh="FileTypeIcon"]')).toHaveAttribute("data-kind", "ppt")
-    expect(screen.getByText("Version 2").closest('[data-dsh="Tag"]')).toHaveAttribute("data-tone", "neutral")
+    expect(container.querySelector(".pw-icon svg")).not.toBeNull()
+    expect(screen.getByText("Version 2").closest(".pw-tag")).toHaveAttribute("data-tone", "neutral")
+    expect(container.querySelector("[data-dsh]")).toBeNull()
   })
 
   it("marks a changed page with one tag in its caption, and nothing else there", async () => {
     // The thick outline that used to ring a changed page read as a selection,
     // and the caption carried a button that ran into the next tile.
-    const kit = makeTail({ primitives })
+    const kit = makeTail()
     const now = bundleOf([hashed(1, "a", "cover"), hashed(2, "B2"), hashed(3, "c"), hashed(4, "d")], "weekly")
     const before = bundleOf([hashed(1, "a", "cover"), hashed(2, "b"), hashed(3, "c")], "weekly")
     fetchMock.mockImplementation(async (url: string) => routeAnswer({ status: 200, json: url.includes("old-0001") ? before : now }))
@@ -2919,10 +2908,10 @@ describe("dsh cards — DSH's own look", () => {
 
     // The header says two pages changed, and exactly two tiles carry a tag.
     expect(container.querySelector("[data-desk-diff]")!.textContent).toBe("2 pages changed")
-    const tagged = Array.from(container.querySelectorAll("[data-desk-page]")).filter((tile) => tile.querySelector('.pw-cap [data-dsh="Tag"]'))
+    const tagged = Array.from(container.querySelectorAll("[data-desk-page]")).filter((tile) => tile.querySelector(".pw-cap .pw-tag"))
     expect(tagged.map((tile) => tile.getAttribute("data-desk-page"))).toEqual(["2", "4"])
-    expect(container.querySelector('[data-desk-page="2"] .pw-cap [data-dsh="Tag"]')).toHaveAttribute("data-tone", "info")
-    expect(container.querySelector('[data-desk-page="4"] .pw-cap [data-dsh="Tag"]')).toHaveAttribute("data-tone", "success")
+    expect(container.querySelector('[data-desk-page="2"] .pw-cap .pw-tag')).toHaveAttribute("data-tone", "info")
+    expect(container.querySelector('[data-desk-page="4"] .pw-cap .pw-tag')).toHaveAttribute("data-tone", "success")
     for (const tile of Array.from(container.querySelectorAll("[data-desk-page]"))) {
       const caption = tile.querySelector(".pw-cap")!
       // Page number plus at most the tag: no button, no third thing.
@@ -2939,15 +2928,22 @@ describe("dsh cards — DSH's own look", () => {
     expect(css).toMatch(/\.pw-cap\{[^}]*overflow:hidden[^}]*white-space:nowrap/)
   })
 
-  it("draws stand-ins on the same tokens when the shell has no primitives", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {})
-    const kit = makeTail({ primitives: null })
+  it("draws its own controls without loading a Harness Client package", async () => {
+    const kit = makeTail()
     fetchMock.mockImplementation(async () => routeAnswer({ status: 200, json: bundleOf([hashed(1, "a", "cover")], "weekly") }))
-    render(<kit.Tail turn={{ turn: 1 }} useArtifacts={() => [{ ...entry, version: 1, priorId: null }]} />)
+    const { container } = render(<kit.Tail turn={{ turn: 1 }} useArtifacts={() => [{ ...entry, version: 1, priorId: null }]} />)
     const open = (await screen.findByText("Preview")).closest("button")!
     expect(open).toHaveClass("pw-btn")
     expect(open).toHaveAttribute("data-variant", "outline")
-    expect(warn.mock.calls.some(([line]) => String(line).includes("DSH primitives unavailable"))).toBe(true)
+    expect(container.querySelector("[data-dsh]")).toBeNull()
+  })
+
+  it("mounts the card styles through an effect and removes them on unload", () => {
+    document.getElementById("pptwise-dsh-style")?.remove()
+    const kit = makeTail()
+    expect(document.getElementById("pptwise-dsh-style")).not.toBeNull()
+    kit.dispose()
+    expect(document.getElementById("pptwise-dsh-style")).toBeNull()
   })
 })
 

@@ -643,6 +643,7 @@ describe("pptwise preview card (browser half)", () => {
     const specs: { name?: string; key?: string }[] = []
     const bundle = await loadClientBundle((id) => (id === "react" ? fakeReact : {}))
     bundle.apply({
+      effect: (fn: () => unknown) => { fn() },
       slots: {
         inject: (_name: string, gen: () => Iterable<unknown>) => {
           for (const _ of gen()) { /* drain the generator */ }
@@ -672,6 +673,21 @@ describe("pptwise preview card (browser half)", () => {
     })
     expect(() => noReact.apply({})).not.toThrow()
     expect(() => noReact.apply({ slots: { inject: () => {} } })).not.toThrow()
+  })
+
+  it("loads no Harness Client package as a module, only React and React DOM", async () => {
+    const required: string[] = []
+    const bundle = await loadClientBundle((id) => {
+      required.push(id)
+      if (id === "react") return fakeReact
+      if (id === "react-dom") return {}
+      throw new Error("unexpected require: " + id)
+    })
+    bundle.apply({
+      effect: (fn: () => unknown) => { fn() },
+      slots: { inject: () => {}, register: () => () => {} },
+    })
+    expect(required).toEqual(["react", "react-dom"])
   })
 
   it("namespaces each slide's ids so several in one DOM cannot cross-wire", async () => {

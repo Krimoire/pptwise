@@ -16,10 +16,11 @@
 //
 // Hand-written in the lazy-CJS bundle protocol (`window.__ModuleLoader__.load`
 // with a factory returning cordis-plugin exports), matching the host half's
-// zero-dependency stance and modlens's precedent: no build step, no JSX, no
-// imports from dsh client packages beyond what `require` hands back at
-// materialization time. `react` arrives through that same `require`, so this
-// package still declares no react dependency of its own.
+// zero-dependency stance and modlens's precedent: no build step, no JSX, and
+// only the shared `react` / `react-dom` modules come through `require`.
+// DSH 0.3 tells plugins not to load Harness Client packages as modules, so
+// the cards carry their own controls, icons and stylesheet; the stylesheet is
+// mounted and removed by `ctx.effect` in `apply`, never by the factory.
 //
 // It renders nothing itself. Every slide it shows is markup `renderSlideSvg`
 // already produced, carried verbatim from the tool result — the same single
@@ -52,8 +53,8 @@
 // moved the keyboard into the frame, so ←/→ never reached the deck until the
 // reader clicked it, and the page brought its own light/dark switch beside
 // DSH's. `preview.html` is still what harnesses without a plugin UI open.
-// Every card here wears DSH's own design variables, buttons and tags (see
-// THE LOOK below), so its colours follow DSH's theme.
+// Every card here wears DSH's own design variables (see THE LOOK below) and
+// draws its own buttons and tags from them, so its colours follow DSH's theme.
 window.__ModuleLoader__.load({
   id: '@liustack/pptwise',
   factory: (require) => {
@@ -811,7 +812,7 @@ window.__ModuleLoader__.load({
       return viewerHost !== null && typeof viewerHost.draft === 'function'
     }
 
-    function PreviewCard(react, reactDom, ui) {
+    function PreviewCard(react, reactDom) {
       var h = react.createElement
       var useState = react.useState
       var useEffect = react.useEffect
@@ -822,13 +823,11 @@ window.__ModuleLoader__.load({
       // no switch of its own. The geometry is the present card's
       // (`ui-deliverables`): a filled header with a 40px icon tile, a 13px
       // title over a 10px tertiary line, hairline `border-l1` edges, the
-      // `radius-lg` corner. Buttons, tags and icons are DSH's own, from
-      // `@deepseek-ai/dsh-client-ui-primitives`, when the shell's module table
-      // has it (`ui`). Their CSS-module class names are hashed per build, so
-      // nothing here can reuse them: the stand-ins below repeat the same
-      // tokens for a shell without the module, and the sheet styles only the
-      // layout around them. The slides keep their own colours, which are the
-      // deck's theme and not the harness's.
+      // `radius-lg` corner. Buttons, tags and icons are this plugin's own,
+      // drawn from the same tokens: Harness Client packages are not a stable
+      // module surface for plugins, so nothing here loads one. The slides
+      // keep their own colours, which are the deck's theme and not the
+      // harness's.
       var STYLE_ID = 'pptwise-dsh-style'
       var FOCUS_RING = '0 0 0 var(--dsw-focus-ring-width, 2px) var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary))'
       var CSS = [
@@ -838,7 +837,6 @@ window.__ModuleLoader__.load({
         '.pw-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;box-sizing:border-box;min-height:60px;padding:8px 10px;background:var(--pw-fill)}',
         '.pw-icon{display:grid;flex:none;place-items:center;box-sizing:border-box;width:40px;height:40px;overflow:hidden;border:0.5px solid var(--dsw-alias-border-l1);border-radius:10px;background:color-mix(in srgb,var(--dsw-static-neutral-00) 50%,transparent);color:var(--dsw-alias-link)}',
         'body[data-ds-dark-theme] .pw-icon{background:color-mix(in srgb,var(--dsw-static-neutral-00) 5%,transparent)}',
-        '.pw-icon-letter{font-size:13px;font-weight:600}',
         '.pw-titles{display:flex;flex:1 1 180px;flex-direction:column;justify-content:center;gap:2px;min-width:0}',
         '.pw-title{overflow:hidden;font-size:13px;font-weight:500;line-height:20px;text-overflow:ellipsis;white-space:nowrap}',
         '.pw-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;min-width:0;font-size:10px;line-height:16px;color:var(--dsw-alias-label-tertiary)}',
@@ -934,28 +932,79 @@ window.__ModuleLoader__.load({
         '.pw-tab-icon{display:inline-flex;margin-right:6px;vertical-align:-3px}',
       ].join('\n')
 
-      function ensureStyles() {
-        if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) return
-        var el = document.createElement('style')
-        el.id = STYLE_ID
-        el.textContent = CSS
-        document.head.appendChild(el)
+      /**
+       * Mount the stylesheet once per plugin apply and hand back its disposer.
+       *
+       * The count rides the element itself, so two plugin instances in one
+       * page (a reload, two profiles) share one sheet and the first unload
+       * does not take the styles away from the second.
+       */
+      function mountStyles() {
+        if (typeof document === 'undefined') return function () {}
+        var el = document.getElementById(STYLE_ID)
+        if (!el) {
+          el = document.createElement('style')
+          el.id = STYLE_ID
+          el.textContent = CSS
+          document.head.appendChild(el)
+        }
+        var refs = (el.__pptwiseStyleRefs || 0) + 1
+        el.__pptwiseStyleRefs = refs
+        var released = false
+        return function () {
+          if (released) return
+          released = true
+          var left = Math.max(0, (el.__pptwiseStyleRefs || 1) - 1)
+          el.__pptwiseStyleRefs = left
+          if (left === 0 && el.parentNode) el.parentNode.removeChild(el)
+        }
       }
-      ensureStyles()
 
-      /** One of DSH's icons by its export name, at 14px, or nothing in a shell without them. */
+      /** The few icons the cards use, drawn here so no Harness package is a runtime dependency. */
+      var ICONS = {
+        download: ['M12 3v12', 'M8 11l4 4 4-4', 'M5 21h14'],
+        browse: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z', 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z'],
+        close: ['M6 6l12 12', 'M18 6L6 18'],
+        edit: ['M4 20h4L18 10l-4-4L4 16v4z', 'M14 6l4 4'],
+        compare: ['M4 5h6v14H4z', 'M14 5h6v14h-6z'],
+        chevronLeft: ['M15 6l-6 6 6 6'],
+        chevronRight: ['M9 6l6 6-6 6'],
+        deck: ['M4 4h16v12H4z', 'M4 16l5-5 4 4 3-3 4 4', 'M8 21h8', 'M12 16v5'],
+        outline: ['M8 6h12', 'M8 12h12', 'M8 18h12', 'M4 6l1 1 2-2', 'M4 12l1 1 2-2', 'M4 18l1 1 2-2'],
+        themes: ['M4 4h6v6H4z', 'M14 4h6v6h-6z', 'M4 14h6v6H4z', 'M14 14h6v6h-6z'],
+      }
+
+      /** One of the card's own icons by name, at `size` px, or nothing for an unknown name. */
       function iconNode(name, size) {
-        return ui && typeof ui[name] === 'function' ? h(ui[name], { size: size || 14 }) : null
+        var paths = ICONS[name]
+        if (!paths) return null
+        var px = size || 14
+        return h(
+          'svg',
+          {
+            width: px,
+            height: px,
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            strokeWidth: 1.5,
+            strokeLinecap: 'round',
+            strokeLinejoin: 'round',
+            'aria-hidden': true,
+            focusable: 'false',
+          },
+          paths.map(function (d, i) {
+            return h('path', { key: i, d: d })
+          }),
+        )
       }
 
-      /** What sits in a card's icon tile: DSH's file glyph for a deck, its own icons for the others. */
+      /** What sits in a card's icon tile: the deck, outline and theme glyphs, all drawn here. */
       function fileIcon(kind, size) {
-        if (kind === 'deck' && ui && typeof ui.FileTypeIcon === 'function') return h(ui.FileTypeIcon, { kind: 'ppt', size: size || 24 })
-        var name = kind === 'outline' ? 'IconChecklistOutlineRegular' : kind === 'themes' ? 'IconPersonalizationOutlineRegular' : 'IconDeliverDocRegular'
-        return iconNode(name, size || 20) || h('span', { className: 'pw-icon-letter' }, kind === 'outline' ? '≡' : 'P')
+        return iconNode(kind === 'outline' ? 'outline' : kind === 'themes' ? 'themes' : 'deck', size || 20)
       }
 
-      /** DSH's `Button` (small), or a stand-in wearing the same tokens. `icon` names one of DSH's icons. */
+      /** The card's own button wearing DSH's tokens. `icon` names one of the card's own icons. */
       function Btn(props) {
         var rest = {}
         for (var key in props) {
@@ -963,7 +1012,6 @@ window.__ModuleLoader__.load({
         }
         var variant = props.variant || 'outline'
         var icon = props.icon ? iconNode(props.icon) : null
-        if (ui && ui.Button) return h(ui.Button, Object.assign(rest, { variant: variant, size: 'sm', icon: icon }), props.children)
         return h(
           'button',
           Object.assign({ type: 'button' }, rest, { className: 'pw-btn' + (rest.className ? ' ' + rest.className : ''), 'data-variant': variant }),
@@ -972,9 +1020,8 @@ window.__ModuleLoader__.load({
         )
       }
 
-      /** DSH's `Tag`, or a stand-in with the same tones. */
+      /** The card's own tag, with DSH's tones. */
       function Badge(props) {
-        if (ui && ui.Tag) return h(ui.Tag, { tone: props.tone }, props.children)
         return h('span', { className: 'pw-tag', 'data-tone': props.tone }, props.children)
       }
 
@@ -1201,7 +1248,7 @@ window.__ModuleLoader__.load({
           {
             onClick: save,
             variant: props.variant || 'outline',
-            icon: 'IconDownloadOutlineRegular',
+            icon: 'download',
             title: isFinal(status)
               ? hintFor(status)
               : status === 'failed'
@@ -1687,7 +1734,7 @@ window.__ModuleLoader__.load({
               // absent one, and the thumbnails below go inert for the same
               // reason.
               previewId && !settled
-                ? h(Btn, { key: 'open', icon: 'IconBrowseOutlineRegular', onClick: function () { openViewer(1) } }, t('card.open'))
+                ? h(Btn, { key: 'open', icon: 'browse', onClick: function () { openViewer(1) } }, t('card.open'))
                 : null,
               previewId && exportable
                 ? h(ExportButton, {
@@ -1944,7 +1991,7 @@ window.__ModuleLoader__.load({
             icon: 'themes',
             title: bundle.title || 'themes',
             meta: [h('span', { key: 'n' }, t('card.themes', { n: bundle.themes.length }))],
-            actions: [h(Btn, { key: 'open', icon: 'IconBrowseOutlineRegular', onClick: open }, t('card.open'))],
+            actions: [h(Btn, { key: 'open', icon: 'browse', onClick: open }, t('card.open'))],
           }),
           h(
             'div',
@@ -2193,7 +2240,7 @@ window.__ModuleLoader__.load({
             'div',
             { className: 'pw-pane-bar' },
             h('span', { className: 'pw-pane-title' }, t('compare.title', { from: props.version - 1, to: props.version })),
-            props.closeButton ? h(Btn, { variant: 'ghost', icon: 'IconCloseOutlineRegular', onClick: props.onClose }, t('viewer.close')) : null,
+            props.closeButton ? h(Btn, { variant: 'ghost', icon: 'close', onClick: props.onClose }, t('viewer.close')) : null,
           ),
           !got.bundle || !prior.bundle
             ? got.verdict === null || prior.verdict === null || (got.verdict === 'alive' && prior.verdict === 'alive')
@@ -2297,7 +2344,7 @@ window.__ModuleLoader__.load({
                 : null,
             ],
             actions: [
-              h(Btn, { key: 'open', icon: 'IconBrowseOutlineRegular', onClick: function () { open({ view: 'deck', id: entry.id, page: 1 }) } }, t('desk.open')),
+              h(Btn, { key: 'open', icon: 'browse', onClick: function () { open({ view: 'deck', id: entry.id, page: 1 }) } }, t('desk.open')),
               exportable
                 ? h(ExportButton, {
                     key: 'pptx',
@@ -2315,7 +2362,7 @@ window.__ModuleLoader__.load({
                     Btn,
                     {
                       key: 'compare',
-                      icon: 'IconCompareSplitOutlineRegular',
+                      icon: 'compare',
                       onClick: function () { open({ view: 'compare', id: entry.id, priorId: entry.priorId, version: entry.version }) },
                     },
                     t('desk.compare'),
@@ -2541,7 +2588,7 @@ window.__ModuleLoader__.load({
                   disabled: page <= 1,
                   onClick: function () { step(page - 1) },
                 },
-                h('span', { className: 'pw-zone-knob' }, iconNode('IconChevronLeftOutlineRegular') || '‹'),
+                h('span', { className: 'pw-zone-knob' }, iconNode('chevronLeft') || '‹'),
               ),
               total > 0 ? h('img', { className: 'pw-slide', src: pageUrl(props.id, page - 1), alt: t('desk.page', { n: page }), draggable: false }) : null,
               h(
@@ -2555,7 +2602,7 @@ window.__ModuleLoader__.load({
                   disabled: page >= total,
                   onClick: function () { step(page + 1) },
                 },
-                h('span', { className: 'pw-zone-knob' }, iconNode('IconChevronRightOutlineRegular') || '›'),
+                h('span', { className: 'pw-zone-knob' }, iconNode('chevronRight') || '›'),
               ),
             ),
             h(
@@ -2602,7 +2649,7 @@ window.__ModuleLoader__.load({
               'span',
               { className: 'pw-actions' },
               props.onEditPage && total > 0
-                ? h(Btn, { variant: 'ghost', icon: 'IconEditOutlineRegular', 'data-viewer-edit': page, onClick: function () { props.onEditPage(page) } }, t('desk.edit'))
+                ? h(Btn, { variant: 'ghost', icon: 'edit', 'data-viewer-edit': page, onClick: function () { props.onEditPage(page) } }, t('desk.edit'))
                 : null,
               exportable
                 ? h(ExportButton, {
@@ -2619,7 +2666,7 @@ window.__ModuleLoader__.load({
                     },
                   })
                 : null,
-              props.closeButton ? h(Btn, { variant: 'ghost', icon: 'IconCloseOutlineRegular', onClick: props.onClose }, t('viewer.close')) : null,
+              props.closeButton ? h(Btn, { variant: 'ghost', icon: 'close', onClick: props.onClose }, t('viewer.close')) : null,
             ),
           ),
           body,
@@ -2643,7 +2690,7 @@ window.__ModuleLoader__.load({
             { className: 'pw-pane-bar' },
             h('span', { className: 'pw-pane-title' }, (bundle && bundle.title) || t('pane.themes')),
             bundle ? h('span', { className: 'pw-counter' }, t('card.themes', { n: themes.length })) : null,
-            props.closeButton ? h('span', { className: 'pw-actions' }, h(Btn, { variant: 'ghost', icon: 'IconCloseOutlineRegular', onClick: props.onClose }, t('viewer.close'))) : null,
+            props.closeButton ? h('span', { className: 'pw-actions' }, h(Btn, { variant: 'ghost', icon: 'close', onClick: props.onClose }, t('viewer.close'))) : null,
           ),
           !bundle
             ? got.verdict === null || got.verdict === 'alive' ? null : h(Unavailable, { verdict: got.verdict, onRetry: got.retry })
@@ -2729,6 +2776,7 @@ window.__ModuleLoader__.load({
         tail: DraftTail,
         paneTab: PaneTab,
         paneTitle: PaneTitle,
+        mountStyles: mountStyles,
       }
     }
 
@@ -2759,15 +2807,18 @@ window.__ModuleLoader__.load({
       } catch (error) {
         console.warn('[pptwise] react-dom unavailable, the viewer opens inside the card: ' + error)
       }
-      // DSH's own buttons, tags and icons. Optional as well: a shell whose
-      // module table lacks them gets stand-ins wearing the same tokens.
-      var ui = null
+      // The cards draw their own controls; Harness Client packages are not a
+      // module surface plugins may load (DSH 0.3 plugin practices).
+      var cards = PreviewCard(react, reactDom)
+      // The stylesheet is a plugin resource: mounted for this apply and removed
+      // by the Cordis effect when the plugin unloads.
       try {
-        ui = require('@deepseek-ai/dsh-client-ui-primitives')
+        ctx.effect(function () {
+          return cards.mountStyles()
+        }, 'pptwise: card styles')
       } catch (error) {
-        console.warn('[pptwise] DSH primitives unavailable, the cards draw their own buttons: ' + error)
+        console.error('[pptwise] card styles skipped: ' + error)
       }
-      var cards = PreviewCard(react, reactDom, ui)
       // One registration per wire name. `pptwise_build` stamps the same
       // preview id `pptwise_preview` does, so the deck card draws both.
       var seats = [
