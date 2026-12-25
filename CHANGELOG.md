@@ -1,5 +1,11 @@
 # @liustack/pptwise
 
+## 0.50.0 - 2026-12-25
+
+### Minor Changes
+
+- e186e0f: Support DeepSeek Harness 0.3: declare `engines.dsh`, own the preview route and card styles through Cordis effects, stop loading Harness Client packages as modules, and complete the plugin's localized metadata and icon export.
+
 ## 0.49.0 - 2026-10-23
 
 ### Minor Changes
