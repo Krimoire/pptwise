@@ -241,12 +241,13 @@ export const TOOL_NAME = 'pptwise_preview'
 // contact sheet (`pptwise_images`) and the deck sheet (`pptwise_build` with
 // `sheet: true`). The picture is saved through the host's `attachments`
 // service and rides an `image` content block next to the tool's text, the way
-// DSH's `read_image` does. Verified against DSH 0.1.2-rc.1:
+// DSH's `read_image` does. Verified against DSH 0.3.0-rc.4:
 // `ToolOutputDefinition.render` returns `ContentBlock[]`, which includes
 // `{ type: 'image', attachment }`, and the DeepSeek adapter sends a tool
 // result's images to the model in the user message after it. The image goes
-// in only when an `attachments` service is mounted and the session's model
-// declares image input. Otherwise the tool names the file instead.
+// in only when the `attachments` service is mounted and the session's model
+// declares image input (through `llm.resolveModelInfo`). Otherwise the tool
+// names the file instead.
 
 /** The output schema of an attached picture. */
 export const IMAGE_SCHEMA = {
@@ -2300,10 +2301,16 @@ export function createPreviewService(cliPath, ctx) {
    * the space even if it somehow reached the port.
    */
   function registerRoute(ctx) {
-    ctx.webServer.register({
-      name: 'pptwise-preview',
+    // Own the route on the webServer scope. `register` returns its disposer;
+    // keeping it in an effect lets a plugin reload replace the handler
+    // instead of failing on the duplicate path with the old one still serving.
+    ctx.effect(() => ctx.webServer.register({
       kind: 'prefix',
       path: PREVIEW_ROUTE,
+      // DSH 0.3 admits routes by default (`required`): the card is a
+      // same-origin fetch from the signed-in page, so the browser credential
+      // is what admits it. Keep the default explicit here.
+      auth: 'required',
       handler: async (req, res) => {
         const rest = String(req.url || '').split(PREVIEW_ROUTE)[1]?.split('?')[0]?.replace(/^\//, '') ?? ''
         // `<id>`, `<id>/pptx` or `<id>/html`. Matched off the end so the id is
@@ -2507,7 +2514,7 @@ export function createPreviewService(cliPath, ctx) {
           bytes,
         )
       },
-    })
+    }), 'pptwise: preview route')
   }
 
   /**

@@ -1,18 +1,24 @@
 // DeepSeek Harness (DSH) plugin: registers the pptwise deck-generation
-// skill into DSH's skill system (v0, skill-registration wave). The model
-// then drives the pptwise CLI from the DSH terminal exactly the way the
-// skill teaches every other harness.
+// skill, the pptwise tools, the preview route and the browser cards. The
+// model then drives the pptwise CLI from the DSH terminal exactly the way
+// the skill teaches every other harness.
 //
 // Loaded via the package root export (`exports["."]` → this file) and the
 // cordis.patch.yml bundle row `@liustack/pptwise` — DSH's plugin card
 // derives its label by stripping the scope, so the card reads "pptwise".
 //
-// Verified against DSH 0.1.0-rc.6 source:
+// Verified against DSH 0.3.0-rc.4 source:
 // - `ctx.skills.register(registration)` takes the skill *content* as a
 //   string (frontmatter must be stripped — the registry treats content as
 //   body verbatim) and returns a disposer; registration rides a Cordis
 //   effect, so unloading the plugin removes the skill (reversible, no
 //   residue).
+// - `ctx.tools.register(tool)` is the same effect-owned seam; each tool
+//   keeps its own `output.render` / `output.presentationMeta` projection.
+// - The preview route rides `ctx.inject(['webServer'])` and is registered in
+//   a Cordis effect on that scope (dsh/preview-tool.js), so unloading the
+//   plugin removes it. DSH 0.3 defaults route auth to `required`; the card
+//   fetches it same-origin from the signed-in page.
 // - The profile's `node_modules/.bin` never enters the DSH terminal's
 //   PATH (dsh-subprocess inherits the parent env untouched), so the skill
 //   body gets a runtime preamble that maps `pptwise <args>` onto
@@ -212,7 +218,9 @@ export function apply(ctx) {
   // exists only under the web profile and this cordis has no optional-inject
   // form, so it rides a scoped `ctx.inject`: the closure runs when the
   // service appears and never runs where it does not, leaving headless
-  // untouched (modlens's own routes take the same shape).
+  // untouched (modlens's own routes take the same shape). registerRoute()
+  // installs the route in a Cordis effect on that scope, so unloading the
+  // plugin, or losing the service, removes it.
   if (typeof ctx.inject === 'function') {
     ctx.inject(['webServer'], (scope) => {
       try {

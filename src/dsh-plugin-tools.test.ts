@@ -78,7 +78,10 @@ interface Service {
   themesTool: Tool<{ title: string; subtitle?: string; lang?: string; occasion?: string; brand?: string; themes?: string[]; page?: unknown }, ThemesValue>
   buildTool: Tool<{ target: string; alternatives?: boolean; sheet?: boolean }, BuildValue>
   outlineTool: Tool<{ target: string }, OutlineValue>
-  registerRoute: (ctx: { webServer: { register: (r: RouteRegistration) => void } }) => void
+  registerRoute: (ctx: {
+    webServer: { register: (r: RouteRegistration) => () => void }
+    effect: (fn: () => unknown) => void
+  }) => void
   /** The test's own note of where the workspace keeps previews: `previewRoot(workspace)`. */
   root: string
 }
@@ -225,7 +228,10 @@ async function setup(tag: string): Promise<{ svc: Service; cliPath: string; work
   const { createPreviewService, previewRoot, PREVIEW_ROUTE } = await host()
   const svc = Object.assign(createPreviewService(cliPath), { root: previewRoot(workspace) })
   let captured: RouteRegistration | undefined
-  svc.registerRoute({ webServer: { register: (r) => { captured = r } } })
+  svc.registerRoute({
+    effect: (fn) => { fn() },
+    webServer: { register: (r) => { captured = r; return () => {} } },
+  })
   if (!captured) throw new Error("registerRoute registered nothing")
   return { svc, cliPath, workspace, route: PREVIEW_ROUTE, handler: captured.handler }
 }

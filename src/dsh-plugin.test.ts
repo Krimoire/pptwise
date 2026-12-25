@@ -395,9 +395,9 @@ interface PreviewValue {
 }
 
 interface RouteRegistration {
-  name: string
   kind: string
   path: string
+  auth?: string
   handler: (req: { url: string }, res: FakeResponse) => Promise<void>
 }
 
@@ -417,7 +417,10 @@ interface PreviewService {
     }
     execute: (args: { target: string }, exec?: unknown) => Promise<PreviewValue>
   }
-  registerRoute: (ctx: { webServer: { register: (r: RouteRegistration) => void } }) => void
+  registerRoute: (ctx: {
+    webServer: { register: (r: RouteRegistration) => () => void }
+    effect: (fn: () => unknown) => void
+  }) => void
   remember: (id: string, entry: Partial<PreviewEntry>) => Promise<PreviewEntry>
   recall: (id: string) => PreviewEntry | undefined
   recallAnywhere: (id: string) => Promise<PreviewEntry | undefined>
@@ -1753,7 +1756,10 @@ async function deckFixture(
 /** Capture the handler the service hands DSH's web server. */
 function routeHandlerOf(svc: PreviewService): RouteRegistration["handler"] {
   let captured: RouteRegistration | undefined
-  svc.registerRoute({ webServer: { register: (r) => { captured = r } } })
+  svc.registerRoute({
+    effect: (fn) => { fn() },
+    webServer: { register: (r) => { captured = r; return () => {} } },
+  })
   if (!captured) throw new Error("registerRoute registered nothing")
   return captured.handler
 }
@@ -1783,6 +1789,27 @@ async function request(handler: RouteRegistration["handler"], path: string): Pro
 }
 
 describe("preview route (the handler DSH actually calls)", () => {
+  it("owns the route in a Cordis effect and removes it on teardown", async () => {
+    const svc = await makeService("route-effect")
+    const routes = new Map<string, RouteRegistration>()
+    const cleanups: (() => void)[] = []
+    svc.registerRoute({
+      effect: (fn) => {
+        const off = fn()
+        if (typeof off === "function") cleanups.push(off as () => void)
+      },
+      webServer: {
+        register: (r) => {
+          routes.set(r.path, r)
+          return () => routes.delete(r.path)
+        },
+      },
+    })
+    expect(routes.get("/pptwise/preview")?.auth).toBe("required")
+    cleanups.forEach((off) => off())
+    expect(routes.has("/pptwise/preview")).toBe(false)
+  })
+
   async function servedPreview(
     tag: string,
     options: { failRender?: boolean; placeholder?: boolean; mutateTo?: string } = {},
